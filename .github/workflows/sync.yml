@@ -1,0 +1,50 @@
+name: Synchroniser la vue invitée
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/sync.py
+      - .github/workflows/sync.yml
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-guest-view
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Copier la vue invitée publique
+        run: python3 scripts/sync.py
+      - name: Vérifier le JavaScript
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          with open(".github/mirrored-files.json") as f:
+              files = json.load(f)
+          for name in files:
+              if name.endswith((".js", ".mjs")):
+                  subprocess.run(["node", "--check", name], check=True)
+          PY
+      - name: Enregistrer les changements
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Aucun changement."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mettre à jour la vue invitée"
+          git push origin HEAD:main
