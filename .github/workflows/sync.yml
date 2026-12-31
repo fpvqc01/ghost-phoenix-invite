@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 concurrency:
   group: sync-guest-view
@@ -38,6 +39,7 @@ jobs:
                   subprocess.run(["node", "--check", name], check=True)
           PY
       - name: Enregistrer les changements
+        id: commit
         run: |
           git add -A
           if git diff --cached --quiet; then
@@ -48,3 +50,37 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Mettre à jour la vue invitée"
           git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Publier les changements sur GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANGED: ${{ steps.commit.outputs.changed }}
+        run: |
+          set -u
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/pages"
+          status=$(curl -sS -o /tmp/pages.json -w '%{http_code}'             -H "Authorization: Bearer $GH_TOKEN"             -H "Accept: application/vnd.github+json" "$api")
+          if [ "$status" = "404" ]; then
+            created=$(curl -sS -o /tmp/pages-create.json -w '%{http_code}' -X POST               -H "Authorization: Bearer $GH_TOKEN"               -H "Accept: application/vnd.github+json"               -H "Content-Type: application/json"               -d '{"build_type":"legacy","source":{"branch":"main","path":"/"}}' "$api")
+            echo "Activation de GitHub Pages : HTTP $created"
+            cat /tmp/pages-create.json
+            echo
+            if [ "$created" = "201" ]; then exit 0; fi
+            echo "::warning::GitHub Pages n'est pas activé. Activer la branche main, dossier racine, dans les paramètres du dépôt."
+            exit 0
+          elif [ "$status" != "200" ]; then
+            echo "Lecture de la configuration Pages : HTTP $status"
+            cat /tmp/pages.json
+            exit 1
+          fi
+
+          # Les commits faits avec GITHUB_TOKEN ne déclenchent pas eux-mêmes une publication.
+          pending=false
+          if curl -fsS -o /tmp/published-index.html "https://fpvqc01.github.io/ghost-phoenix-invite/?sync=$GITHUB_RUN_ID"; then
+            if ! cmp -s /tmp/published-index.html index.html; then pending=true; fi
+          fi
+          if [ "$CHANGED" = "true" ] || [ "$pending" = "true" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            curl --fail-with-body -sS -X POST               -H "Authorization: Bearer $GH_TOKEN"               -H "Accept: application/vnd.github+json"               "$api/builds"
+            echo
+          else
+            echo "Aucune nouvelle publication nécessaire."
+          fi
